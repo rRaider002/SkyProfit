@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "skyprofit",
+  "version": "${version}",
+  "name": "SkyProfit",
+  "description": "Live coins-per-hour tracker for Hypixel SkyBlock with Bazaar and Auction House prices.",
+  "environment": "client",
+  "entrypoints": { "client": ["de.skyprofit.SkyProfitMod"] },
+  "depends": { "fabricloader": ">=0.19.3", "minecraft": "~26.2", "java": ">=25", "fabric-api": "*" }
+}

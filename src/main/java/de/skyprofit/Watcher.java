@@ -44,6 +44,10 @@ public class Watcher {
     private double lastLoss;
     private long lastLossTime;
     private boolean hookOut;
+    // sea creatures: one per reel (two on a double hook); the message can come just before or after the reel
+    private final List<Object[]> pending = new ArrayList<>(); // {creature, time}
+    private long lastReel, doubleHookAt;
+    private int allowance;
     private Activity candidate = Activity.OTHER;
     private long candidateSince;
     public boolean paused;
@@ -154,8 +158,51 @@ public class Watcher {
     private void fishing(Minecraft mc, long now) {
         boolean out = mc.player.fishing != null;
         if (out || mc.player.getMainHandItem().getItem() instanceof FishingRodItem) lastFishing = now;
-        if (hookOut && !out) lastHookGone = now;
+        if (hookOut && !out) reel(now);
         hookOut = out;
+    }
+
+    private void reel(long now) {
+        lastHookGone = now;
+        lastReel = now;
+        allowance = now - doubleHookAt < 3000 ? 2 : 1;
+        pending.removeIf(p -> now - (long) p[1] > 3000);
+        for (Object[] p : new ArrayList<>(pending)) {
+            if (allowance <= 0) break;
+            caught((String) p[0]);
+            allowance--;
+        }
+        pending.clear();
+    }
+
+    private void caught(String creature) {
+        Session s = SkyProfitMod.current(Activity.FISHING);
+        if (s.empty()) start(s);
+        s.creatures.merge(creature, 1L, Long::sum);
+        s.stat("Catches", 1);
+        SkyProfitMod.changed();
+        if (SkyProfitMod.debug) SkyProfitMod.feedback("§8counted §b" + creature);
+    }
+
+    private void creatureMessage(String line, long now) {
+        if (now - lastFishing > 30_000 || !countsNow()) return;
+        if (SkyProfitMod.debug) {
+            SkyProfitMod.LOG.info("[SkyProfit] fishing chat: {}", Parse.clean(line));
+        }
+        if (Parse.doubleHook(line)) {
+            stat(Activity.FISHING, "Double hooks", 1);
+            if (now - lastReel < 3000) allowance++;
+            else doubleHookAt = now;
+            return;
+        }
+        String creature = Creatures.of(line);
+        if (creature == null) return;
+        if (now - lastReel < 3000) {
+            if (allowance > 0) { allowance--; caught(creature); }
+        } else {
+            pending.removeIf(p -> now - (long) p[1] > 3000);
+            if (pending.size() < 2) pending.add(new Object[] {creature, now});
+        }
     }
 
     // ---------------------------------------------------------------- scoreboard
@@ -249,17 +296,7 @@ public class Watcher {
                 SkyProfitMod.changed();
             }
             if (Parse.treeGift(line) && countsNow()) stat(Activity.FORAGING, "Trees", 1);
-            if (Parse.doubleHook(line) && countsNow()) stat(Activity.FISHING, "Double hooks", 1);
-            if (now - lastHookGone < 3000 && countsNow()) {
-                String creature = Creatures.of(line);
-                if (creature != null) {
-                    Session s = SkyProfitMod.current(Activity.FISHING);
-                    if (s.empty()) start(s);
-                    s.creatures.merge(creature, 1L, Long::sum);
-                    s.stat("Catches", 1);
-                    SkyProfitMod.changed();
-                }
-            }
+            creatureMessage(line, now);
         }
 
         Parse.Gain moved = Parse.movedFromSacks(text);

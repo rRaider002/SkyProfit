@@ -35,6 +35,7 @@ public class SkyProfitMod implements ClientModInitializer {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     public static Config config;
     public static final Watcher watcher = new Watcher();
+    public static boolean debug;
     private static boolean dirty;
     private static int saveTimer;
     private static Screen toOpen;
@@ -75,6 +76,11 @@ public class SkyProfitMod implements ClientModInitializer {
                         .then(ClientCommands.literal("pause").executes(c -> { togglePause(); return 1; }))
                         .then(ClientCommands.literal("new").executes(c -> { newSessions(); feedback("All trackers saved and reset"); return 1; }))
                         .then(ClientCommands.literal("config").executes(c -> { toOpen = new ConfigScreen(null); return 1; }))
+                        .then(ClientCommands.literal("debug").executes(c -> {
+                            debug = !debug;
+                            feedback("Debug " + (debug ? "§aon§f: fishing chat goes to latest.log, counted catches show here" : "§coff"));
+                            return 1;
+                        }))
                         .then(ClientCommands.literal("sidebar").executes(c -> {
                             for (String l : Watcher.sidebar(Minecraft.getInstance())) c.getSource().sendFeedback(Component.literal("§7| §f" + l));
                             return 1;

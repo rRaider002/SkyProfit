@@ -1,26 +1,37 @@
 package de.skyprofit;
 
+import de.skyprofit.core.Activity;
 import de.skyprofit.core.Config;
+import de.skyprofit.core.Creatures;
 import de.skyprofit.core.Parse;
 import de.skyprofit.core.Session;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
+import net.minecraft.world.item.FishingRodItem;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.scores.DisplaySlot;
 import net.minecraft.world.scores.Objective;
 import net.minecraft.world.scores.PlayerScoreEntry;
 import net.minecraft.world.scores.PlayerTeam;
 import net.minecraft.world.scores.Scoreboard;
 
-/** Watches inventory, sacks, purse and movement. Read-only: it never clicks or sends anything. */
+/** Watches inventory, sacks, purse, chat, blocks and movement. Read-only: it never clicks or sends anything. */
 public class Watcher {
     public enum Status { RUNNING, PAUSED, AFK, OFF_SKYBLOCK, WAITING }
+
+    private static final Set<String> CROPS = Set.of("wheat", "carrots", "potatoes", "beetroots", "nether_wart", "melon",
+            "pumpkin", "sugar_cane", "cactus", "cocoa", "red_mushroom", "brown_mushroom", "sunflower", "rose_bush",
+            "moonflower", "wild_rose");
 
     private Map<String, Long> inventory;
     private final Map<String, long[]> ignore = new HashMap<>(); // id -> {count, until}
@@ -29,22 +40,28 @@ public class Watcher {
     private Double purse;
     private double lastX, lastY, lastZ;
     private float lastYaw, lastPitch;
-    private long lastMove = System.currentTimeMillis(), lastTick, lastSample;
+    private long lastMove = System.currentTimeMillis(), lastTick, lastBoss, expectCostUntil, lastHookGone, lastFishing;
+    private double lastLoss;
+    private long lastLossTime;
+    private boolean hookOut;
+    private Activity candidate = Activity.OTHER;
+    private long candidateSince;
     public boolean paused;
     public Status status = Status.WAITING;
     public String location = "";
-    public boolean onSkyblock;
+    public boolean onSkyblock, slayerQuest;
+    public Activity activity = Activity.OTHER;
     /** Recent gains for the HUD animation: id -> time. */
     public final Map<String, Long> recent = new HashMap<>();
 
     private Config c() { return SkyProfitMod.config; }
 
-    private long step() { return Math.max(1000, s().curveStep); }
+    private Session s() { return SkyProfitMod.current(); }
 
-    private Session s() { return c().session; }
+    private static long now() { return System.currentTimeMillis(); }
 
     public void tick(Minecraft mc) {
-        long now = System.currentTimeMillis();
+        long now = now();
         long dt = lastTick == 0 ? 0 : Math.min(1000, now - lastTick);
         lastTick = now;
         if (mc.player == null || mc.level == null) {
@@ -67,31 +84,61 @@ public class Watcher {
         screenCooldown = screen ? 60 : Math.max(0, screenCooldown - 1);
 
         movement(mc, now);
-        if (levelTicks % 20 == 0) scoreboard(mc);
+        fishing(mc, now);
+        if (levelTicks % 20 == 0) {
+            scoreboard(mc);
+            detect(mc, now);
+        }
         if (levelTicks % 10 == 0 && c().trackInventory) inventory(mc);
 
+        Session s = s();
         if (paused) status = Status.PAUSED;
         else if (c().onlySkyblock && !onSkyblock) status = Status.OFF_SKYBLOCK;
         else if (c().afkSeconds > 0 && now - lastMove > c().afkSeconds * 1000L) status = Status.AFK;
-        else if (s().empty()) status = Status.WAITING;
+        else if (s.empty()) status = Status.WAITING;
         else status = Status.RUNNING;
 
         if (status == Status.RUNNING) {
-            s().activeMs += dt;
+            s.activeMs += dt;
+            long step = Math.max(1000, s.curveStep);
             // one point per second; when the graph gets long, halve its resolution so the whole session stays visible
-            if (s().activeMs - lastSample >= step() || s().curve.isEmpty()) {
-                lastSample = s().activeMs;
-                s().curve.add(SkyProfitMod.profit(s()));
-                if (s().curve.size() > 600) {
+            if (s.lastSample < 0 || s.activeMs - s.lastSample >= step) {
+                s.lastSample = s.activeMs;
+                s.curve.add(SkyProfitMod.profit(s));
+                if (s.curve.size() > 600) {
                     List<Double> half = new ArrayList<>();
-                    for (int i = 1; i < s().curve.size(); i += 2) half.add(s().curve.get(i));
-                    s().curve = half;
-                    s().curveStep = step() * 2;
+                    for (int i = 1; i < s.curve.size(); i += 2) half.add(s.curve.get(i));
+                    s.curve = half;
+                    s.curveStep = step * 2;
                 }
             }
         }
         ignore.values().removeIf(v -> now > v[1]);
         recent.values().removeIf(t -> now - t > 4000);
+    }
+
+    // ---------------------------------------------------------------- activity
+    private void detect(Minecraft mc, long now) {
+        if (!c().lockedActivity.isEmpty()) {
+            try { activity = Activity.valueOf(c().lockedActivity); return; } catch (RuntimeException ignored) { }
+        }
+        Activity guess = null;
+        if (slayerQuest) guess = Activity.SLAYER;
+        else if (now - lastFishing < 30_000) guess = Activity.FISHING;
+        else {
+            ItemStack held = mc.player.getMainHandItem();
+            guess = Activity.fromTool(Market.id(held));
+            if (guess == null) guess = Activity.fromLocation(location);
+        }
+        if (guess == null) return; // keep the current one instead of jumping to "Other"
+        if (guess != candidate) {
+            candidate = guess;
+            candidateSince = now;
+        }
+        // switch after a few seconds of the same guess, so swapping tools briefly does not split sessions
+        if (candidate != activity && (now - candidateSince > 5000 || SkyProfitMod.current(activity).empty())) {
+            activity = candidate;
+        }
     }
 
     private void movement(Minecraft mc, long now) {
@@ -104,6 +151,14 @@ public class Watcher {
         lastYaw = p.getYRot(); lastPitch = p.getXRot();
     }
 
+    private void fishing(Minecraft mc, long now) {
+        boolean out = mc.player.fishing != null;
+        if (out || mc.player.getMainHandItem().getItem() instanceof FishingRodItem) lastFishing = now;
+        if (hookOut && !out) lastHookGone = now;
+        hookOut = out;
+    }
+
+    // ---------------------------------------------------------------- scoreboard
     /** Sidebar lines, top to bottom. */
     public static List<String> sidebar(Minecraft mc) {
         List<String> out = new ArrayList<>();
@@ -129,50 +184,95 @@ public class Watcher {
         }
         onSkyblock = !lines.isEmpty() && Parse.clean(lines.get(0)).toUpperCase().contains("SKYBLOCK");
         Double now = null;
+        boolean quest = false;
         for (String l : lines) {
             Double p = Parse.purse(l);
             if (p != null) now = p;
             String loc = Parse.location(l);
             if (loc != null) location = loc;
+            if (Parse.clean(l).contains("Slayer Quest")) quest = true;
         }
+        slayerQuest = quest;
         if (now == null) return;
-        if (purse != null && c().trackPurse && screenCooldown == 0 && levelTicks > 100 && countsNow()) {
+        if (purse != null && levelTicks > 100 && c().trackPurse) {
             double gain = now - purse;
-            // big jumps are trades or bank withdrawals, not grinding
-            if (gain > 0 && gain < 25_000_000) {
-                if (s().empty()) start();
-                s().coins += gain;
-                recent.put("COINS", System.currentTimeMillis());
+            long t = now();
+            if (gain < 0) {
+                if (t < expectCostUntil) cost(-gain);
+                else { lastLoss = -gain; lastLossTime = t; }
+            } else if (gain > 0 && gain < 25_000_000 && screenCooldown == 0 && countsNow()) {
+                // big jumps are trades or bank withdrawals, not grinding
+                Session s = s();
+                if (s.empty()) start(s);
+                s.coins += gain;
+                recent.put("COINS", t);
                 SkyProfitMod.changed();
             }
         }
         purse = now;
     }
 
+    private void cost(double amount) {
+        Session s = SkyProfitMod.current(Activity.SLAYER);
+        if (s.empty()) start(s);
+        s.costs += amount;
+        expectCostUntil = 0;
+        lastLoss = 0;
+        SkyProfitMod.changed();
+    }
+
     private boolean countsNow() {
         return !paused && (!c().onlySkyblock || onSkyblock);
     }
 
-    private void start() {
-        s().started = System.currentTimeMillis();
-        if (!location.isEmpty()) s().name = location;
-        lastSample = 0;
+    private void start(Session s) {
+        s.started = now();
+        if (!location.isEmpty()) s.name = location;
+        s.lastSample = -1;
     }
 
+    // ---------------------------------------------------------------- chat
     public void chat(Component message) {
         String text = message.getString();
+        long now = now();
+        for (String line : text.split("\n")) {
+            if (Parse.slayerStarted(line)) {
+                // the spawn cost can show in the purse just before or after this message
+                if (now - lastLossTime < 4000 && lastLoss > 0) cost(lastLoss);
+                else expectCostUntil = now + 6000;
+            }
+            if (Parse.slayerDone(line) && now - lastBoss > 5000 && countsNow()) {
+                lastBoss = now;
+                Session s = SkyProfitMod.current(Activity.SLAYER);
+                if (s.empty()) start(s);
+                s.stat("Bosses", 1);
+                SkyProfitMod.changed();
+            }
+            if (Parse.treeGift(line) && countsNow()) stat(Activity.FORAGING, "Trees", 1);
+            if (Parse.doubleHook(line) && countsNow()) stat(Activity.FISHING, "Double hooks", 1);
+            if (now - lastHookGone < 3000 && countsNow()) {
+                String creature = Creatures.of(line);
+                if (creature != null) {
+                    Session s = SkyProfitMod.current(Activity.FISHING);
+                    if (s.empty()) start(s);
+                    s.creatures.merge(creature, 1L, Long::sum);
+                    s.stat("Catches", 1);
+                    SkyProfitMod.changed();
+                }
+            }
+        }
+
         Parse.Gain moved = Parse.movedFromSacks(text);
         if (moved != null) {
             String id = Market.idOfName(moved.name());
-            ignore.merge(id, new long[] {moved.count(), System.currentTimeMillis() + 8000},
-                    (a, b) -> new long[] {a[0] + b[0], b[1]});
+            ignore.merge(id, new long[] {moved.count(), now + 8000}, (a, b) -> new long[] {a[0] + b[0], b[1]});
             return;
         }
         if (!c().trackSacks || !Parse.sackMessage(text) || !countsNow()) return;
         List<Component> parts = new ArrayList<>();
         collect(message, parts);
         // Hypixel puts the same hover list on several parts of the message: read each list once
-        java.util.Set<String> seen = new java.util.HashSet<>();
+        Set<String> seen = new HashSet<>();
         for (Component part : parts) {
             if (part.getStyle().getHoverEvent() instanceof HoverEvent.ShowText show) {
                 String hover = show.value().getString();
@@ -182,11 +282,32 @@ public class Watcher {
         }
     }
 
+    private void stat(Activity a, String key, long n) {
+        Session s = SkyProfitMod.current(a);
+        if (s.empty()) start(s);
+        s.stat(key, n);
+        SkyProfitMod.changed();
+    }
+
     private static void collect(Component c, List<Component> out) {
         out.add(c);
         for (Component s : c.getSiblings()) collect(s, out);
     }
 
+    // ---------------------------------------------------------------- blocks
+    public void broke(BlockState state) {
+        if (!countsNow()) return;
+        String path = BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath();
+        if (path.endsWith("_log") || path.endsWith("_wood") || path.endsWith("_stem") || path.endsWith("_hyphae")) {
+            stat(Activity.FORAGING, "Logs", 1);
+        } else if (CROPS.contains(path)) {
+            stat(Activity.FARMING, "Crops", 1);
+        } else if (activity == Activity.MINING) {
+            stat(Activity.MINING, "Blocks", 1);
+        }
+    }
+
+    // ---------------------------------------------------------------- inventory
     private void inventory(Minecraft mc) {
         Map<String, Long> current = new HashMap<>();
         var inv = mc.player.getInventory();
@@ -214,9 +335,10 @@ public class Watcher {
 
     private void gain(String id, long n) {
         if (n <= 0) return;
-        if (s().empty()) start();
-        s().add(id, n);
-        recent.put(id, System.currentTimeMillis());
+        Session s = s();
+        if (s.empty()) start(s);
+        s.add(id, n);
+        recent.put(id, now());
         SkyProfitMod.changed();
     }
 }

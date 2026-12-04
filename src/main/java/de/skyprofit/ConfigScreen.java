@@ -42,6 +42,7 @@ public class ConfigScreen extends Screen {
 
         entries.add(new Header("Tracking"));
         entries.add(new Toggle("Count purse coins", "Coins gained in your purse (menus, trades, bank ignored)", () -> s.trackPurse, v -> s.trackPurse = v));
+        entries.add(new Toggle("Subtract slayer costs", "Spawn costs lower the profit, like SkyHanni", () -> s.subtractCosts, v -> s.subtractCosts = v));
         entries.add(new Toggle("Count sack items", "Reads the [Sacks] chat message", () -> s.trackSacks, v -> s.trackSacks = v));
         entries.add(new Toggle("Count inventory pickups", "New items while no menu is open", () -> s.trackInventory, v -> s.trackInventory = v));
         entries.add(new Toggle("Only on SkyBlock", "Pause when you are not on SkyBlock", () -> s.onlySkyblock, v -> s.onlySkyblock = v));
@@ -50,6 +51,7 @@ public class ConfigScreen extends Screen {
         entries.add(new Header("HUD"));
         entries.add(new Toggle("Show HUD", "Turns the widget on or off (key Y)", () -> s.hud, v -> s.hud = v));
         entries.add(new Toggle("Compact", "Only profit and coins per hour", () -> s.hudCompact, v -> s.hudCompact = v));
+        entries.add(new Toggle("Activity stats", "Bosses, trees, sea creatures... in the HUD", () -> s.hudStats, v -> s.hudStats = v));
         entries.add(new Toggle("Profit graph", "Profit over time", () -> s.hudGraph, v -> s.hudGraph = v));
         entries.add(new Slider("Top items", "How many items the HUD lists", 0, 10, "", () -> s.hudItems, v -> s.hudItems = v));
         entries.add(new Slider("Background", "Opacity of the widget background", 0, 100, "%", () -> s.hudOpacity, v -> s.hudOpacity = v));
@@ -59,7 +61,7 @@ public class ConfigScreen extends Screen {
                 () -> minecraft.gui.setScreen(new MoveHudScreen(this))));
 
         entries.add(new Header("Data"));
-        entries.add(new Action("New session", "Saves the current session to the history", "New", true, SkyProfitMod::newSession));
+        entries.add(new Action("New sessions", "Saves every tracker to the history and resets them", "New", true, SkyProfitMod::newSessions));
         entries.add(new Action("Unhide all items", "Counts every hidden item again", "Unhide", false, () -> s.hidden.clear()));
         entries.add(new Action("Clear history", "Deletes all saved sessions", "Clear", true, () -> s.history.clear()));
     }

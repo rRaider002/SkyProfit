@@ -1,5 +1,6 @@
 package de.skyprofit;
 
+import de.skyprofit.core.Activity;
 import de.skyprofit.core.Config;
 import de.skyprofit.core.Fmt;
 import de.skyprofit.core.Session;
@@ -18,9 +19,11 @@ import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 
 public class MainScreen extends Screen {
-    private static final int SIDE = 150, HEAD = 64, FOOT = 28, ROW = 20;
-    private static final String[] SORTS = {"Value", "Amount", "Unit price", "Name"};
-    private static int tab, sort;
+    private static final int SIDE = 164, CARD = 30, ROW = 20, FOOT = 28, PANEL = 58;
+    private static final String[] SORTS = {"Value", "Amount", "Price", "Name"};
+    private static Activity selected;      // null = history
+    private static boolean historyTab;
+    private static int sort;
     private static String search = "";
 
     private final Config c = SkyProfitMod.config;
@@ -31,28 +34,36 @@ public class MainScreen extends Screen {
     private float frame;
     private String armed;
     private Session viewing;
+    private EditBox searchBox;
 
-    public MainScreen() { super(Component.literal("SkyProfit")); }
+    public MainScreen() {
+        super(Component.literal("SkyProfit"));
+        if (selected == null && !historyTab) selected = SkyProfitMod.watcher.activity;
+    }
 
-    private int listX() { return px + SIDE + 10; }
-    private int listR() { return px + pw - 12; }
-    private int listTop() { return py + HEAD + 20; }
+    // ---- layout ----
+    private int mainX() { return px + SIDE + 10; }
+    private int mainR() { return px + pw - 12; }
+    private int panelY() { return py + 64; }
+    private int toolY() { return panelY() + PANEL + 6; }
+    private int listTop() { return toolY() + 32; }
     private int listBottom() { return py + ph - FOOT; }
     private int footY() { return py + ph - 22; }
+    private int sideButtonsY() { return py + 32 + (Activity.values().length + 1) * (CARD + 2) + 8; }
 
     @Override
     protected void init() {
-        pw = Math.min(width - 12, 660);
+        pw = Math.min(width - 12, 680);
         ph = height - 12;
         px = (width - pw) / 2;
         py = 6;
         if (opened == 0) opened = System.currentTimeMillis();
-        EditBox box = new EditBox(font, listX() + 4, py + HEAD + 1, 120, 12, Component.literal("Search"));
-        box.setBordered(false);
-        box.setHint(Component.literal("Search items..."));
-        box.setValue(search);
-        box.setResponder(s -> { search = s; scroll = 0; });
-        addRenderableWidget(box);
+        searchBox = new EditBox(font, mainX() + 4, toolY() + 4, 120, 12, Component.literal("Search"));
+        searchBox.setBordered(false);
+        searchBox.setHint(Component.literal("Search items..."));
+        searchBox.setValue(search);
+        searchBox.setResponder(s -> { search = s; scroll = 0; });
+        addRenderableWidget(searchBox);
     }
 
     private float ease(Object key, boolean on) {
@@ -67,7 +78,12 @@ public class MainScreen extends Screen {
         Ui.button(g, font, x, y, w, confirm ? "§lSure?" : label, active, ease("b" + key, Ui.in(mouseX, mouseY, x, y, w, 16)), danger || confirm);
     }
 
-    private Session shown() { return viewing != null ? viewing : c.session; }
+    private Session shown() {
+        if (viewing != null) return viewing;
+        return SkyProfitMod.current(selected != null ? selected : SkyProfitMod.watcher.activity);
+    }
+
+    private boolean itemsView() { return !historyTab || viewing != null; }
 
     // ---------------------------------------------------------------- drawing
     @Override
@@ -77,94 +93,144 @@ public class MainScreen extends Screen {
         lastFrame = now;
         this.mouseX = mouseX;
         this.mouseY = mouseY;
+        searchBox.visible = itemsView();
         g.fill(0, 0, width, height, Ui.alpha(0xB0000000, Math.min(1, (now - opened) / 200f)));
         Ui.panel(g, px, py, pw, ph);
 
-        header(g, now);
-        sidebar(g);
-        String hover = tab == 0 ? items(g) : history(g);
+        sidebar(g, now);
+        String hover;
+        if (itemsView()) {
+            header(g);
+            activityPanel(g);
+            hover = items(g, now);
+        } else {
+            hover = history(g);
+        }
         footer(g);
         super.extractRenderState(g, mouseX, mouseY, delta);
         if (hover != null) tooltip(g, hover);
     }
 
-    private void header(GuiGraphicsExtractor g, long now) {
-        Session s = shown();
-        double profit = SkyProfitMod.profit(s);
-        g.fakeItem(Market.vanilla("gold_block"), px + 10, py + 9);
-        g.text(font, "§l✦ SKYPROFIT", px + 30, py + 9, Ui.GOLD, true);
-        String sub = viewing != null ? "§7History · §f" + s.name : "§7" + (s.empty() ? "Waiting for loot" : s.name)
-                + (Market.ready() ? "" : " §8· loading prices…");
-        g.text(font, sub, px + 30, py + 20, Ui.TEXT, false);
+    private void sidebar(GuiGraphicsExtractor g, long now) {
+        g.fill(px + 1, py + 1, px + SIDE + 2, listBottom(), 0x40000000);
+        g.fill(px + SIDE + 2, py + 1, px + SIDE + 3, listBottom(), Ui.BORDER);
+        g.fakeItem(Market.vanilla("gold_block"), px + 8, py + 8);
+        g.text(font, "§l✦ SKYPROFIT", px + 28, py + 9, Ui.GOLD, true);
+        String mode = c.lockedActivity.isEmpty() ? "§7auto-detect" : "§e⚑ locked";
+        g.text(font, mode, px + 28, py + 19, Ui.TEXT, false);
 
-        // stat cards
+        int y = py + 32;
+        Activity live = SkyProfitMod.watcher.activity;
+        for (Activity a : Activity.values()) {
+            Session s = SkyProfitMod.current(a);
+            boolean active = !historyTab && viewing == null && selected == a;
+            boolean hover = Ui.in(mouseX, mouseY, px + 4, y, SIDE - 4, CARD);
+            float h = ease("cat" + a, hover || active);
+            if (active) Ui.hgrad(g, px + 4, y, px + SIDE, y + CARD, Ui.alpha(a.color, 0.4f), Ui.alpha(a.color, 0f));
+            else if (h > 0.01) g.fill(px + 4, y, px + SIDE, y + CARD, Ui.alpha(0x28FFFFFF, h));
+            g.fill(px + 4, y, px + 6, y + CARD, active ? a.color : Ui.alpha(a.color, 0.35f));
+            int x = px + 10 + (int) (2 * h);
+            g.fakeItem(Market.vanilla(a.icon), x, y + 7);
+            g.text(font, "§l" + a.label, x + 20, y + 5, active ? a.color : Ui.TEXT, true);
+            if (a == live) {
+                float pulse = 0.5f + 0.5f * (float) Math.sin(now / 250.0);
+                g.fill(x + 24 + font.width("§l" + a.label), y + 7, x + 28 + font.width("§l" + a.label), y + 11, Ui.alpha(Ui.GREEN, 0.4f + 0.6f * pulse));
+            }
+            double p = SkyProfitMod.profit(s);
+            String line = s.empty() ? "§8no data" : "§a" + Fmt.coins(p) + " §8· §b" + Fmt.coins(s.perHour(p)) + "/h";
+            g.text(font, line, x + 20, y + 17, Ui.TEXT, false);
+            y += CARD + 2;
+        }
+        // history entry
+        boolean hActive = historyTab;
+        boolean hHover = Ui.in(mouseX, mouseY, px + 4, y, SIDE - 4, CARD);
+        float hh = ease("hist", hHover || hActive);
+        if (hActive) Ui.hgrad(g, px + 4, y, px + SIDE, y + CARD, 0x60FFC832, 0x00FFC832);
+        else if (hh > 0.01) g.fill(px + 4, y, px + SIDE, y + CARD, Ui.alpha(0x28FFFFFF, hh));
+        g.fill(px + 4, y, px + 6, y + CARD, hActive ? Ui.GOLD : Ui.alpha(Ui.GOLD, 0.35f));
+        g.fakeItem(Market.vanilla("clock"), px + 10, y + 7);
+        g.text(font, "§lHistory", px + 30, y + 5, hActive ? Ui.GOLD : Ui.TEXT, true);
+        g.text(font, "§8" + c.history.size() + " saved sessions", px + 30, y + 17, Ui.TEXT, false);
+
+        int by = sideButtonsY(), bw = SIDE - 12;
+        Activity target = selected != null ? selected : live;
+        button(g, px + 6, by, bw, SkyProfitMod.watcher.paused ? "▶ Resume" : "❚❚ Pause", SkyProfitMod.watcher.paused, false, "pause");
+        boolean locked = !c.lockedActivity.isEmpty();
+        button(g, px + 6, by + 19, bw, locked ? "⚑ Unlock (auto)" : "⚑ Lock to " + target.label, locked, false, "lock");
+        button(g, px + 6, by + 38, bw, "✚ New " + target.label + " session", false, true, "new");
+    }
+
+    private void header(GuiGraphicsExtractor g) {
+        Session s = shown();
+        Activity a = s.act();
+        double profit = SkyProfitMod.profit(s);
+        int x = mainX();
+        String title = (viewing != null ? "§7History · " : "") + "§l" + a.symbol + " " + (viewing != null ? s.name : a.label + " Tracker");
+        g.text(font, title, x, py + 9, a.color, true);
+        String sub = s.empty() ? "Waiting for loot…" : s.name + " · started " + new SimpleDateFormat("HH:mm", Locale.ROOT).format(new Date(s.started));
+        if (!Market.ready()) sub += " · §eloading prices…";
+        g.text(font, sub, x, py + 20, Ui.MUTED, false);
+
         String[][] cards = {
-                {"PROFIT", Fmt.coins(profit), "§a"},
+                {"PROFIT", Fmt.coins(profit), profit < 0 ? "§c" : "§a"},
                 {"PER HOUR", Fmt.coins(s.perHour(profit)), "§b"},
                 {"TIME", Fmt.time(s.activeMs), "§f"}};
-        int cw = 92, cx = px + pw - 12 - cards.length * (cw + 6) + 6;
+        int cw = 86, cx = mainR() - cards.length * (cw + 6) + 6;
         for (String[] card : cards) {
-            g.fillGradient(cx, py + 8, cx + cw, py + 40, 0x60000000, 0x30000000);
-            g.outline(cx, py + 8, cw, 32, Ui.BORDER);
-            g.text(font, card[0], cx + 6, py + 12, Ui.DIM, false);
+            g.fillGradient(cx, py + 6, cx + cw, py + 36, 0x60000000, 0x30000000);
+            g.outline(cx, py + 6, cw, 30, Ui.BORDER);
+            g.text(font, card[0], cx + 6, py + 9, Ui.DIM, false);
             var pose = g.pose();
             pose.pushMatrix();
-            pose.translate(cx + 6, py + 24);
+            pose.translate(cx + 6, py + 21);
             pose.scale(1.3f, 1.3f);
             g.text(font, card[2] + card[1], 0, 0, Ui.TEXT, true);
             pose.popMatrix();
             cx += cw + 6;
         }
-        Ui.graph(g, px + 10, py + 44, pw - 20, 12, s.curve, Ui.GREEN);
+        Ui.graph(g, x, py + 42, mainR() - x, 16, s.curve, profit < 0 ? Ui.RED : a.color);
     }
 
-    private void sidebar(GuiGraphicsExtractor g) {
-        int x = px + 6, y = py + HEAD, w = SIDE - 4;
-        g.fill(px + 1, y - 2, px + SIDE + 2, listBottom(), 0x40000000);
-        g.fill(px + SIDE + 2, y - 2, px + SIDE + 3, listBottom(), Ui.BORDER);
-        String[] tabs = {"☰ Session", "⌚ History"};
-        for (int i = 0; i < tabs.length; i++) {
-            boolean active = tab == i;
-            float h = ease("tab" + i, active || Ui.in(mouseX, mouseY, x, y, w, 20));
-            if (active) Ui.hgrad(g, x, y, x + w, y + 20, 0x60FFC832, 0x00FFC832);
-            else if (h > 0.01) g.fill(x, y, x + w, y + 20, Ui.alpha(0x30FFFFFF, h));
-            if (active) g.fill(x, y, x + 2, y + 20, Ui.GOLD);
-            String label = tabs[i] + (i == 1 ? " §8" + c.history.size() : "");
-            g.text(font, label, x + 8 + (int) (3 * h), y + 6, active ? Ui.GOLD : Ui.TEXT, true);
-            y += 22;
+    private void activityPanel(GuiGraphicsExtractor g) {
+        Session s = shown();
+        Activity a = s.act();
+        int x = mainX(), y = panelY(), w = mainR() - x;
+        g.fillGradient(x, y, x + w, y + PANEL, Ui.alpha(a.color, 0.10f), 0x20000000);
+        g.outline(x, y, w, PANEL, Ui.alpha(a.color, 0.45f));
+        List<String[]> st = Hud.stats(s);
+        boolean creatures = a == Activity.FISHING;
+        int tilesW = creatures ? w / 2 - 6 : w;
+        if (st.isEmpty()) {
+            String t = a == Activity.OTHER ? "Loot that fits no category lands here" : "Stats appear once you start " + a.label.toLowerCase(Locale.ROOT);
+            g.text(font, t, x + 8, y + PANEL / 2 - 4, Ui.MUTED, false);
         }
-
-        // live details
-        y += 8;
-        Session s = c.session;
-        Watcher w2 = SkyProfitMod.watcher;
-        String status = switch (w2.status) {
-            case RUNNING -> "§a● Tracking";
-            case PAUSED -> "§e❚❚ Paused";
-            case AFK -> "§6☾ AFK (auto pause)";
-            case OFF_SKYBLOCK -> "§7Not on SkyBlock";
-            case WAITING -> "§7Waiting for loot";
-        };
-        g.text(font, "§lSTATUS", x + 4, y, Ui.DIM, false);
-        g.text(font, status, x + 4, y + 11, Ui.TEXT, true);
-        y += 28;
-        String[][] rows = {
-                {"Items", Fmt.count(s.items.values().stream().mapToLong(Long::longValue).sum())},
-                {"Types", String.valueOf(s.items.size())},
-                {"Purse coins", Fmt.coins(s.coins)},
-                {"Hidden", String.valueOf(c.hidden.size())},
-                {"Prices", c.sellOffer ? "Sell offer" : "Instant sell"}};
-        g.text(font, "§lCURRENT SESSION", x + 4, y, Ui.DIM, false);
-        y += 12;
-        for (String[] r : rows) {
-            g.text(font, r[0], x + 4, y, Ui.MUTED, false);
-            g.text(font, r[1], x + w - 4 - font.width(r[1]), y, Ui.TEXT, false);
-            y += 11;
+        int cols = Math.max(1, Math.min(4, st.size() > 2 && !creatures ? 4 : 2));
+        int tw = (tilesW - 8 - (cols - 1) * 4) / cols;
+        for (int i = 0; i < st.size(); i++) {
+            int tx = x + 4 + (i % cols) * (tw + 4), ty = y + 4 + (i / cols) * 26;
+            if (ty + 24 > y + PANEL) break;
+            g.fill(tx, ty, tx + tw, ty + 24, 0x40000000);
+            g.text(font, st.get(i)[0].toUpperCase(Locale.ROOT), tx + 5, ty + 3, Ui.DIM, false);
+            g.text(font, "§l" + st.get(i)[1], tx + 5, ty + 13, st.get(i)[1].startsWith("-") ? Ui.RED : Ui.TEXT, true);
         }
-        y += 8;
-        int bw = w - 8;
-        button(g, x + 4, y, bw, SkyProfitMod.watcher.paused ? "▶ Resume" : "❚❚ Pause", SkyProfitMod.watcher.paused, false, "pause");
-        button(g, x + 4, y + 20, bw, "✚ New session", false, true, "new");
+        if (creatures) {
+            int cx = x + w / 2 + 2, cw = w / 2 - 6;
+            g.text(font, "§lTOP SEA CREATURES", cx, y + 4, Ui.DIM, false);
+            List<Map.Entry<String, Long>> top = Hud.topCreatures(s, 5);
+            if (top.isEmpty()) g.text(font, "none yet", cx, y + 16, Ui.MUTED, false);
+            long max = top.isEmpty() ? 1 : top.get(0).getValue();
+            long total = Math.max(1, s.stat("Catches"));
+            int[] medal = {0xFFFFD700, 0xFFC0C0C0, 0xFFCD7F32, a.color, a.color};
+            for (int i = 0; i < top.size(); i++) {
+                int ry = y + 14 + i * 9;
+                var e = top.get(i);
+                int bw = (int) (cw * (double) e.getValue() / max);
+                Ui.hgrad(g, cx, ry, cx + bw, ry + 8, Ui.alpha(medal[i], 0.45f), Ui.alpha(medal[i], 0.05f));
+                g.text(font, (i + 1) + ". " + e.getKey(), cx + 2, ry, medal[i], true);
+                String n = e.getValue() + " §8(" + Math.round(100.0 * e.getValue() / total) + "%)";
+                g.text(font, n, cx + cw - font.width(n), ry, Ui.TEXT, true);
+            }
+        }
     }
 
     private List<Map.Entry<String, Double>> rows() {
@@ -186,40 +252,35 @@ public class MainScreen extends Screen {
         return out;
     }
 
-    private void toolbarItems(GuiGraphicsExtractor g) {
-        int y = py + HEAD - 2;
-        g.fill(listX(), y, listX() + 130, y + 16, 0xFF101018);
-        g.outline(listX(), y, 130, 16, Ui.BORDER);
-        int x = listR();
+    private String items(GuiGraphicsExtractor g, long now) {
+        Session s = shown();
+        int lx = mainX(), lr = mainR(), top = listTop(), bot = listBottom(), ty = toolY();
+        // toolbar
+        g.fill(lx, ty, lx + 130, ty + 16, 0xFF101018);
+        g.outline(lx, ty, 130, 16, Ui.BORDER);
+        int bx = lr;
         for (int i = SORTS.length - 1; i >= 0; i--) {
             int w = font.width(SORTS[i]) + 12;
-            x -= w + 2;
-            button(g, x, y, w, SORTS[i], sort == i, false, "sort" + i);
+            bx -= w + 2;
+            button(g, bx, ty, w, SORTS[i], sort == i, false, "sort" + i);
         }
-        g.text(font, "Sort:", x - 30, y + 4, Ui.DIM, false);
-        if (viewing != null) button(g, listX() + 136, y, 60, "◀ Back", false, false, "back");
-    }
+        g.text(font, "Sort", bx - 26, ty + 4, Ui.DIM, false);
+        if (viewing != null) button(g, lx + 136, ty, 60, "◀ Back", false, false, "back");
 
-    private String items(GuiGraphicsExtractor g) {
-        toolbarItems(g);
-        Session s = shown();
         List<Map.Entry<String, Double>> rows = rows();
-        double total = Math.max(1, SkyProfitMod.profit(s));
-        int lx = listX(), lr = listR(), top = listTop(), bot = listBottom();
+        double total = Math.max(1, SkyProfitMod.profit(s) + (c.subtractCosts ? s.costs : 0));
         scroll = Math.max(0, Math.min(scroll, Math.max(0, rows.size() * ROW - (bot - top))));
-        // column titles
         g.text(font, "ITEM", lx + 26, top - 11, Ui.DIM, false);
         String[] cols = {"AMOUNT", "EACH", "TOTAL"};
         int[] colX = {lr - 170, lr - 100, lr - 8};
         for (int i = 0; i < 3; i++) g.text(font, cols[i], colX[i] - font.width(cols[i]), top - 11, Ui.DIM, false);
         if (rows.isEmpty()) {
             String t = s.empty() ? "Start grinding: loot, sacks and coins show up here" : "Nothing matches your search";
-            g.text(font, t, lx + (lr - lx - font.width(t)) / 2, top + 30, Ui.MUTED, true);
+            g.text(font, t, lx + (lr - lx - font.width(t)) / 2, top + 24, Ui.MUTED, true);
             return null;
         }
         String hovered = null;
         g.enableScissor(lx, top, lr, bot);
-        long now = System.currentTimeMillis();
         for (int i = 0; i < rows.size(); i++) {
             int y = top + i * ROW - (int) scroll;
             if (y + ROW < top || y > bot) continue;
@@ -230,7 +291,7 @@ public class MainScreen extends Screen {
             float h = ease(id, over);
             if (over) hovered = id;
             boolean fresh = viewing == null && SkyProfitMod.watcher.recent.containsKey(id);
-            // share of profit as a background bar
+            if (i % 2 == 1) g.fill(lx, y, lr, y + ROW, 0x10FFFFFF);
             int share = (int) ((lr - lx) * Math.max(0, Math.min(1, v / total)));
             if (!hidden) Ui.hgrad(g, lx, y + 1, lx + share, y + ROW - 1, 0x2855FF77, 0x0855FF77);
             if (fresh) g.fill(lx, y + 1, lr, y + ROW - 1, Ui.alpha(0x6055FF55, 0.5f + 0.5f * (float) Math.sin(now / 120.0)));
@@ -242,8 +303,6 @@ public class MainScreen extends Screen {
             int nameColor = hidden ? Ui.DIM : coins ? Ui.GOLD : Market.tierColor(id);
             name = font.plainSubstrByWidth(name, colX[0] - 60 - (lx + 26));
             g.text(font, (hidden ? "§m" : "") + name, lx + 26 + (int) (2 * h), y + 6, nameColor, true);
-            if (!coins && !Market.onBazaar(id) && Market.price(id) == Market.npc(id) && Market.npc(id) > 0)
-                g.text(font, "NPC", lx + 30 + font.width(name), y + 6, Ui.DIM, false);
 
             String amount = coins ? "" : Fmt.count(s.items.getOrDefault(id, 0L));
             String each = coins ? "" : Fmt.coins(Market.price(id));
@@ -258,15 +317,22 @@ public class MainScreen extends Screen {
         return hovered;
     }
 
+    private int historyTop() { return py + 30; }
+
     private String history(GuiGraphicsExtractor g) {
-        int lx = listX(), lr = listR(), top = listTop() - 16, bot = listBottom();
-        g.text(font, "§lPAST SESSIONS", lx, py + HEAD + 2, Ui.DIM, false);
+        int lx = mainX(), lr = mainR(), top = historyTop(), bot = listBottom();
+        g.text(font, "§l⌚ SESSION HISTORY", lx, py + 10, Ui.GOLD, true);
+        double sum = 0;
+        long ms = 0;
+        for (Session s : c.history) { sum += SkyProfitMod.profit(s); ms += s.activeMs; }
+        String tot = "§7Total §a" + Fmt.coins(sum) + " §7in §f" + Fmt.time(ms);
+        g.text(font, tot, lr - font.width(tot), py + 10, Ui.TEXT, false);
         if (c.history.isEmpty()) {
             String t = "Finished sessions appear here (✚ New session saves the current one)";
             g.text(font, t, lx + (lr - lx - font.width(t)) / 2, top + 40, Ui.MUTED, true);
             return null;
         }
-        int rh = 30;
+        int rh = 32;
         scroll = Math.max(0, Math.min(scroll, Math.max(0, c.history.size() * rh - (bot - top))));
         SimpleDateFormat df = new SimpleDateFormat("dd.MM. HH:mm", Locale.ROOT);
         double best = 1;
@@ -275,22 +341,25 @@ public class MainScreen extends Screen {
         g.enableScissor(lx, top, lr, bot);
         for (int i = 0; i < c.history.size(); i++) {
             Session s = c.history.get(i);
+            Activity a = s.act();
             int y = top + i * rh - (int) scroll;
             if (y + rh < top || y > bot) continue;
             boolean over = Ui.in(mouseX, mouseY, lx, Math.max(y, top), lr - lx, rh - 2) && mouseY < bot;
             float h = ease(s, over);
             if (over) hovered = "H" + i;
             double p = SkyProfitMod.profit(s), ph2 = s.perHour(p);
-            g.fillGradient(lx, y, lr, y + rh - 2, Ui.alpha(0x40FFFFFF, 0.3f + 0.5f * h), 0x10000000);
-            g.outline(lx, y, lr - lx, rh - 2, Ui.lerp(Ui.BORDER, Ui.GOLD, h));
-            String top1 = s.finalValues.entrySet().stream().max(Map.Entry.comparingByValue()).map(Map.Entry::getKey).orElse(null);
-            if (top1 != null) g.fakeItem(Market.icon(top1), lx + 6, y + 6);
-            g.text(font, "§l" + s.name, lx + 28, y + 5, Ui.TEXT, true);
-            g.text(font, df.format(new Date(s.started)) + " · " + Fmt.time(s.activeMs), lx + 28, y + 16, Ui.DIM, false);
-            String a = Fmt.coins(p), b = Fmt.coins(ph2) + "/h";
-            g.text(font, "§l" + a, lr - 120 - font.width("§l" + a), y + 5, Ui.GREEN, true);
-            g.text(font, b, lr - 8 - font.width(b), y + 5, Ui.AQUA, true);
-            Ui.bar(g, lr - 110, y + 17, 102, 3, ph2 / best, 0xFF2A8AC0, Ui.AQUA);
+            Ui.hgrad(g, lx, y, lr, y + rh - 2, Ui.alpha(a.color, 0.15f + 0.2f * h), 0x10000000);
+            g.outline(lx, y, lr - lx, rh - 2, Ui.lerp(Ui.BORDER, a.color, h));
+            g.fill(lx, y, lx + 2, y + rh - 2, a.color);
+            g.fakeItem(Market.vanilla(a.icon), lx + 7, y + 7);
+            g.text(font, "§l" + s.name, lx + 28, y + 5, a.color, true);
+            g.text(font, a.label + " · " + df.format(new Date(s.started)) + " · " + Fmt.time(s.activeMs), lx + 28, y + 17, Ui.DIM, false);
+            String m = Hud.stats(s).isEmpty() ? "" : Hud.stats(s).get(0)[0] + " " + Hud.stats(s).get(0)[1];
+            g.text(font, m, lr - 230 - font.width(m), y + 11, Ui.MUTED, false);
+            String pa = Fmt.coins(p), pb = Fmt.coins(ph2) + "/h";
+            g.text(font, "§l" + pa, lr - 120 - font.width("§l" + pa), y + 5, p < 0 ? Ui.RED : Ui.GREEN, true);
+            g.text(font, pb, lr - 8 - font.width(pb), y + 5, Ui.AQUA, true);
+            Ui.bar(g, lr - 110, y + 18, 102, 3, ph2 / best, Ui.alpha(a.color, 0.5f), a.color);
         }
         g.disableScissor();
         return hovered;
@@ -302,27 +371,32 @@ public class MainScreen extends Screen {
         int y = footY();
         button(g, px + 10, y, 74, "⇱ Move HUD", false, false, "move");
         button(g, px + 88, y, 70, "⚙ Settings", false, false, "cfg");
-        String help = tab == 0 ? "Right-click an item to hide it from the profit" : "Click a session to open it · right-click to delete";
+        String help = itemsView() ? "Right-click an item to hide it from the profit" : "Click a session to open it · right-click to delete";
         g.text(font, font.plainSubstrByWidth(help, pw - 180), px + pw - 10 - Math.min(font.width(help), pw - 180), y + 4, Ui.DIM, false);
     }
 
     private void tooltip(GuiGraphicsExtractor g, String key) {
         List<String> t = new ArrayList<>();
+        int col;
         if (key.startsWith("H")) {
             Session s = c.history.get(Integer.parseInt(key.substring(1)));
-            t.add("§6§l" + s.name);
+            col = s.act().color;
+            t.add("§l" + s.act().symbol + " " + s.name);
             t.add("§7" + SkyProfitMod.summary(s));
+            for (String[] st : Hud.stats(s)) t.add("§7" + st[0] + ": §f" + st[1]);
             t.add("");
             s.finalValues.entrySet().stream().sorted(Map.Entry.<String, Double>comparingByValue().reversed()).limit(8)
                     .forEach(e -> t.add("§8" + Fmt.count(s.items.getOrDefault(e.getKey(), 0L)) + "x §f" + Market.name(e.getKey())
                             + " §7" + Fmt.coins(e.getValue())));
             if (s.coins > 0) t.add("§6Coins §7" + Fmt.coins(s.coins));
         } else if (key.equals("COINS")) {
-            t.add("§6§lCoins");
+            col = Ui.GOLD;
+            t.add("§lCoins");
             t.add("§7Gained in your purse while grinding.");
             t.add("§8Trades, bank and menus are ignored.");
         } else {
             Session s = shown();
+            col = Market.tierColor(key);
             long n = s.items.getOrDefault(key, 0L);
             t.add("§l" + Market.name(key));
             t.add("§8" + key);
@@ -340,7 +414,6 @@ public class MainScreen extends Screen {
         for (String s : t) w = Math.max(w, font.width(s));
         int h = t.size() * 10;
         int x = Math.min(mouseX + 14, width - w - 10), y = Math.max(6, Math.min(mouseY + 12, height - h - 10));
-        int col = key.startsWith("H") || key.equals("COINS") ? Ui.GOLD : Market.tierColor(key);
         g.fillGradient(x - 6, y - 6, x + w + 6, y + h + 4, 0xF4140C1E, 0xF40A0810);
         g.outline(x - 6, y - 6, w + 12, h + 10, Ui.alpha(col, 0.8f));
         g.fill(x - 6, y - 6, x + w + 6, y - 5, col);
@@ -361,28 +434,43 @@ public class MainScreen extends Screen {
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         double mx = event.x(), my = event.y();
-        int x = px + 6, y = py + HEAD, w = SIDE - 4;
-        for (int i = 0; i < 2; i++) {
-            if (Ui.in(mx, my, x, y + i * 22, w, 20)) { tab = i; scroll = 0; viewing = null; return true; }
+        int y = py + 32;
+        for (Activity a : Activity.values()) {
+            if (Ui.in(mx, my, px + 4, y, SIDE - 4, CARD)) {
+                selected = a;
+                historyTab = false;
+                viewing = null;
+                scroll = 0;
+                return true;
+            }
+            y += CARD + 2;
         }
-        int by = py + HEAD + 44 + 8 + 28 + 12 + 5 * 11 + 8;
-        if (Ui.in(mx, my, x + 4, by, w - 8, 16)) { SkyProfitMod.togglePause(); return true; }
-        if (Ui.in(mx, my, x + 4, by + 20, w - 8, 16)) {
-            if (confirm("new")) { SkyProfitMod.newSession(); viewing = null; }
+        if (Ui.in(mx, my, px + 4, y, SIDE - 4, CARD)) { historyTab = true; viewing = null; scroll = 0; return true; }
+        int by = sideButtonsY(), bw = SIDE - 12;
+        Activity target = selected != null ? selected : SkyProfitMod.watcher.activity;
+        if (Ui.in(mx, my, px + 6, by, bw, 16)) { SkyProfitMod.togglePause(); return true; }
+        if (Ui.in(mx, my, px + 6, by + 19, bw, 16)) {
+            c.lockedActivity = c.lockedActivity.isEmpty() ? target.name() : "";
+            if (!c.lockedActivity.isEmpty()) SkyProfitMod.watcher.activity = target;
+            SkyProfitMod.changed();
+            return true;
+        }
+        if (Ui.in(mx, my, px + 6, by + 38, bw, 16)) {
+            if (confirm("new")) { SkyProfitMod.newSession(target); viewing = null; }
             return true;
         }
         if (Ui.in(mx, my, px + 10, footY(), 74, 16)) { minecraft.gui.setScreen(new MoveHudScreen(this)); return true; }
         if (Ui.in(mx, my, px + 88, footY(), 70, 16)) { minecraft.gui.setScreen(new ConfigScreen(this)); return true; }
 
-        if (tab == 0) {
-            int ty = py + HEAD - 2, bx = listR();
+        if (itemsView()) {
+            int ty = toolY(), bx = mainR();
             for (int i = SORTS.length - 1; i >= 0; i--) {
-                int bw = font.width(SORTS[i]) + 12;
-                bx -= bw + 2;
-                if (Ui.in(mx, my, bx, ty, bw, 16)) { sort = i; return true; }
+                int w = font.width(SORTS[i]) + 12;
+                bx -= w + 2;
+                if (Ui.in(mx, my, bx, ty, w, 16)) { sort = i; return true; }
             }
-            if (viewing != null && Ui.in(mx, my, listX() + 136, ty, 60, 16)) { viewing = null; tab = 1; return true; }
-            if (event.button() == 1 && Ui.in(mx, my, listX(), listTop(), listR() - listX(), listBottom() - listTop())) {
+            if (viewing != null && Ui.in(mx, my, mainX() + 136, ty, 60, 16)) { viewing = null; return true; }
+            if (event.button() == 1 && Ui.in(mx, my, mainX(), listTop(), mainR() - mainX(), listBottom() - listTop())) {
                 int i = (int) ((my - listTop() + scroll) / ROW);
                 List<Map.Entry<String, Double>> rows = rows();
                 if (i >= 0 && i < rows.size() && !rows.get(i).getKey().equals("COINS")) {
@@ -393,16 +481,15 @@ public class MainScreen extends Screen {
                 }
             }
         } else {
-            int top = listTop() - 16;
-            if (Ui.in(mx, my, listX(), top, listR() - listX(), listBottom() - top)) {
-                int i = (int) ((my - top + scroll) / 30);
+            int top = historyTop();
+            if (Ui.in(mx, my, mainX(), top, mainR() - mainX(), listBottom() - top)) {
+                int i = (int) ((my - top + scroll) / 32);
                 if (i >= 0 && i < c.history.size()) {
                     if (event.button() == 1) {
                         if (confirm("del" + i)) { c.history.remove(i); SkyProfitMod.changed(); }
                         else SkyProfitMod.feedback("Right-click again to delete this session");
                     } else {
                         viewing = c.history.get(i);
-                        tab = 0;
                         scroll = 0;
                     }
                     return true;

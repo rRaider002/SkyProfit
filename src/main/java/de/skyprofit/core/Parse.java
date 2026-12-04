@@ -39,6 +39,26 @@ public final class Parse {
         return m.matches() ? new Gain(m.group(2), Fmt.number(m.group(1)).longValue()) : null;
     }
 
+    public static boolean slayerDone(String line) {
+        String c = clean(line).trim();
+        return !c.contains(": ") && (c.startsWith("SLAYER QUEST COMPLETE!") || c.startsWith("NICE! SLAYER BOSS SLAIN!"));
+    }
+
+    public static boolean slayerStarted(String line) {
+        String c = clean(line).trim();
+        return !c.contains(": ") && c.startsWith("SLAYER QUEST STARTED!");
+    }
+
+    public static boolean treeGift(String line) {
+        String c = clean(line).trim().toUpperCase(java.util.Locale.ROOT);
+        return !c.contains(": ") && c.contains("TREE GIFT");
+    }
+
+    public static boolean doubleHook(String line) {
+        String c = clean(line).trim();
+        return !c.contains(": ") && c.toLowerCase(java.util.Locale.ROOT).contains("double hook");
+    }
+
     /** "⏣ Spider's Den" -> "Spider's Den" */
     public static String location(String scoreboardLine) {
         String c = clean(scoreboardLine).trim();

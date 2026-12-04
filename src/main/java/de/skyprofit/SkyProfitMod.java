@@ -3,6 +3,7 @@ package de.skyprofit;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.mojang.blaze3d.platform.InputConstants;
+import de.skyprofit.core.Activity;
 import de.skyprofit.core.Config;
 import de.skyprofit.core.Fmt;
 import de.skyprofit.core.Session;
@@ -15,6 +16,7 @@ import java.util.Map;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
+import net.fabricmc.fabric.api.event.client.player.ClientPlayerBlockBreakEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
@@ -57,20 +59,21 @@ public class SkyProfitMod implements ClientModInitializer {
             watcher.tick(mc);
             if (dirty && ++saveTimer >= 100) save();
         });
+        ClientPlayerBlockBreakEvents.AFTER.register((level, player, pos, state) -> watcher.broke(state));
         ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
             if (!overlay) watcher.chat(message);
         });
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("skyprofit", "hud"), (g, delta) -> {
             Minecraft mc = Minecraft.getInstance();
             if (config.hud && mc.player != null && mc.gui.screen() == null
-                    && (watcher.onSkyblock || !config.onlySkyblock || !config.session.empty())) Hud.draw(g, mc.font);
+                    && (watcher.onSkyblock || !config.onlySkyblock || !current().empty())) Hud.draw(g, mc.font);
         });
         ClientCommandRegistrationCallback.EVENT.register((d, ctx) -> {
             for (String name : new String[] {"sp", "skyprofit"}) {
                 d.register(ClientCommands.literal(name)
                         .executes(c -> { toOpen = new MainScreen(); return 1; })
                         .then(ClientCommands.literal("pause").executes(c -> { togglePause(); return 1; }))
-                        .then(ClientCommands.literal("new").executes(c -> { newSession(); feedback("New session started"); return 1; }))
+                        .then(ClientCommands.literal("new").executes(c -> { newSessions(); feedback("All trackers saved and reset"); return 1; }))
                         .then(ClientCommands.literal("config").executes(c -> { toOpen = new ConfigScreen(null); return 1; }))
                         .then(ClientCommands.literal("sidebar").executes(c -> {
                             for (String l : Watcher.sidebar(Minecraft.getInstance())) c.getSource().sendFeedback(Component.literal("§7| §f" + l));
@@ -94,16 +97,29 @@ public class SkyProfitMod implements ClientModInitializer {
         feedback(watcher.paused ? "§ePaused" : "§aResumed");
     }
 
+    // ---- sessions ----
+    public static Session current(Activity a) {
+        return config.sessions.computeIfAbsent(a, k -> {
+            Session n = new Session();
+            n.activity = k.name();
+            n.name = k.label;
+            return n;
+        });
+    }
+
+    public static Session current() { return current(watcher.activity); }
+
     // ---- values ----
     public static double value(Session s, String id) {
         if (id.equals("COINS")) return s.coins;
-        if (s.finalValues.containsKey(id)) return s.finalValues.get(id);
+        if (s.archived && s.finalValues.containsKey(id)) return s.finalValues.get(id);
         return Market.price(id) * s.items.getOrDefault(id, 0L);
     }
 
     public static double profit(Session s) {
-        if (s != config.session && s.finalProfit != 0) return s.finalProfit;
+        if (s.archived) return s.finalProfit;
         double sum = config.trackPurse ? s.coins : 0;
+        if (config.subtractCosts) sum -= s.costs;
         for (var e : s.items.entrySet()) if (!config.hidden.contains(e.getKey())) sum += value(s, e.getKey());
         return sum;
     }
@@ -117,17 +133,23 @@ public class SkyProfitMod implements ClientModInitializer {
         return out;
     }
 
-    public static void newSession() {
-        Session old = config.session;
+    /** Saves this activity's tracker to the history and starts it fresh. */
+    public static void newSession(Activity a) {
+        Session old = current(a);
         if (!old.empty() && old.activeMs > 30_000) {
             old.finalProfit = profit(old);
             for (String id : old.items.keySet()) old.finalValues.put(id, value(old, id));
+            old.archived = true;
             config.history.add(0, old);
-            if (config.history.size() > 50) config.history.remove(config.history.size() - 1);
+            if (config.history.size() > 100) config.history.remove(config.history.size() - 1);
         }
-        config.session = new Session();
+        config.sessions.remove(a);
         changed();
         save();
+    }
+
+    public static void newSessions() {
+        for (Activity a : Activity.values()) if (config.sessions.containsKey(a)) newSession(a);
     }
 
     // ---- saving ----
@@ -137,7 +159,17 @@ public class SkyProfitMod implements ClientModInitializer {
         if (!Files.exists(file())) return new Config();
         try {
             Config c = GSON.fromJson(Files.readString(file()), Config.class);
-            return c != null ? c : new Config();
+            if (c == null) return new Config();
+            if (c.sessions == null) c.sessions = new java.util.EnumMap<>(Activity.class);
+            if (c.session != null) {           // file from the first version: keep it as "Other"
+                if (!c.session.empty()) {
+                    c.session.activity = Activity.OTHER.name();
+                    c.sessions.put(Activity.OTHER, c.session);
+                }
+                c.session = null;
+            }
+            for (Session s : c.history) s.archived = true;
+            return c;
         } catch (Exception e) {
             LOG.error("[SkyProfit] save file broken, keeping a backup", e);
             try { Files.copy(file(), file().resolveSibling("skyprofit.broken.json"), StandardCopyOption.REPLACE_EXISTING); }

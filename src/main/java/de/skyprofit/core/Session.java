@@ -17,7 +17,7 @@ public class Session {
     public Map<String, Long> stats = new HashMap<>();      // bosses, trees, logs, blocks, crops, catches, double hooks
     public Map<String, Long> creatures = new HashMap<>();  // sea creature -> catches
     public List<Double> curve = new ArrayList<>(); // profit over active time
-    public long curveStep = 1000;                   // ms of active time between two points
+    public long curveStep = 30_000;                   // ms of active time between two points
     public transient long lastSample = -1;
 
     // filled when the session is archived

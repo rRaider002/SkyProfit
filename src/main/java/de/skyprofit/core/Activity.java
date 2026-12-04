@@ -37,9 +37,9 @@ public enum Activity {
         String s = id.toUpperCase(Locale.ROOT);
         if (s.contains("ROD")) return FISHING;
         if (s.contains("PICKAXE") || s.contains("DRILL") || s.contains("GAUNTLET") || s.contains("PICKONIMBUS")) return MINING;
+        if ((s.contains("AXE") && !s.contains("PICKAXE")) || s.contains("TREECAPITATOR")) return FORAGING;
         if (s.contains("HOE") || s.contains("DICER") || s.contains("CHOPPER") || s.contains("FUNGI_CUTTER")
                 || s.contains("CACTUS_KNIFE") || s.contains("MELON_DICER") || s.contains("PUMPKIN_DICER")) return FARMING;
-        if (s.contains("AXE") || s.contains("TREECAPITATOR")) return FORAGING;
         return null;
     }
 

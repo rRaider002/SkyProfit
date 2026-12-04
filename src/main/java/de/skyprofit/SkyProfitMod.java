@@ -116,6 +116,21 @@ public class SkyProfitMod implements ClientModInitializer {
     public static Session current() { return current(watcher.activity); }
 
     // ---- values ----
+    public static final long REFRESH = 30_000;
+    private static final Map<Session, double[]> snapshots = new java.util.IdentityHashMap<>();
+
+    /** Profit and coins/hour as shown: refreshed every 30 seconds so the numbers stay readable. {profit, perHour, time} */
+    public static double[] display(Session s) {
+        long now = System.currentTimeMillis();
+        double[] d = snapshots.get(s);
+        if (d == null || now - d[2] >= REFRESH || s.archived) {
+            double p = profit(s);
+            d = new double[] {p, s.perHour(p), now};
+            snapshots.put(s, d);
+        }
+        return d;
+    }
+
     public static double value(Session s, String id) {
         if (id.equals("COINS")) return s.coins;
         if (s.archived && s.finalValues.containsKey(id)) return s.finalValues.get(id);

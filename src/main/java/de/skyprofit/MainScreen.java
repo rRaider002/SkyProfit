@@ -136,8 +136,8 @@ public class MainScreen extends Screen {
                 float pulse = 0.5f + 0.5f * (float) Math.sin(now / 250.0);
                 g.fill(x + 24 + font.width("§l" + a.label), y + 7, x + 28 + font.width("§l" + a.label), y + 11, Ui.alpha(Ui.GREEN, 0.4f + 0.6f * pulse));
             }
-            double p = SkyProfitMod.profit(s);
-            String line = s.empty() ? "§8no data" : "§a" + Fmt.coins(p) + " §8· §b" + Fmt.coins(s.perHour(p)) + "/h";
+            double[] d = SkyProfitMod.display(s);
+            String line = s.empty() ? "§8no data" : "§a" + Fmt.coins(d[0]) + " §8· §b" + Fmt.coins(d[1]) + "/h";
             g.text(font, line, x + 20, y + 17, Ui.TEXT, false);
             y += CARD + 2;
         }
@@ -163,7 +163,8 @@ public class MainScreen extends Screen {
     private void header(GuiGraphicsExtractor g) {
         Session s = shown();
         Activity a = s.act();
-        double profit = SkyProfitMod.profit(s);
+        double[] shownNow = SkyProfitMod.display(s);
+        double profit = shownNow[0];
         int x = mainX();
         String title = (viewing != null ? "§7History · " : "") + "§l" + a.symbol + " " + (viewing != null ? s.name : a.label + " Tracker");
         g.text(font, title, x, py + 9, a.color, true);
@@ -173,7 +174,7 @@ public class MainScreen extends Screen {
 
         String[][] cards = {
                 {"PROFIT", Fmt.coins(profit), profit < 0 ? "§c" : "§a"},
-                {"PER HOUR", Fmt.coins(s.perHour(profit)), "§b"},
+                {"PER HOUR", Fmt.coins(shownNow[1]), "§b"},
                 {"TIME", Fmt.time(s.activeMs), "§f"}};
         int cw = 86, cx = mainR() - cards.length * (cw + 6) + 6;
         for (String[] card : cards) {
@@ -189,6 +190,11 @@ public class MainScreen extends Screen {
             cx += cw + 6;
         }
         Ui.graph(g, x, py + 42, mainR() - x, 16, s.curve, profit < 0 ? Ui.RED : a.color);
+        if (viewing == null) {
+            long left = Math.max(0, (SkyProfitMod.REFRESH - (System.currentTimeMillis() - (long) shownNow[2])) / 1000);
+            String r = "↻ " + left + "s";
+            g.text(font, r, mainR() - 2 - font.width(r) - 230 - 18, py + 20, Ui.DIM, false);
+        }
     }
 
     private void activityPanel(GuiGraphicsExtractor g) {

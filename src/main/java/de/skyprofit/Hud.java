@@ -86,7 +86,8 @@ public final class Hud {
         Ui.hgrad(g, 0, 0, WIDTH, 1, a.color, 0x00000000);
         g.fill(0, 0, 2, h, a.color);
 
-        double profit = SkyProfitMod.profit(s), perHour = s.perHour(profit);
+        double[] shown = SkyProfitMod.display(s);
+        double profit = shown[0], perHour = shown[1];
         String state = switch (w.status) {
             case RUNNING -> "§a● §f" + Fmt.time(s.activeMs);
             case PAUSED -> "§e❚❚ PAUSED";
@@ -118,7 +119,8 @@ public final class Hud {
         g.text(font, ph, 0, 0, Ui.AQUA, true);
         pose.popMatrix();
         g.text(font, "coins / hour", WIDTH - 6 - font.width("coins / hour"), 32, Ui.DIM, false);
-        Ui.bar(g, 7, 43, WIDTH - 13, 2, (s.activeMs % 1000) / 1000.0, Ui.alpha(a.color, 0.6f), a.color);
+        // fills up until the numbers refresh
+        Ui.bar(g, 7, 43, WIDTH - 13, 2, (now - shown[2]) / (double) SkyProfitMod.REFRESH, Ui.alpha(a.color, 0.6f), a.color);
 
         int y = 50;
         if (c.hudStats) {

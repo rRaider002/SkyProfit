@@ -104,7 +104,7 @@ public class Watcher {
 
         if (status == Status.RUNNING) {
             s.activeMs += dt;
-            long step = Math.max(1000, s.curveStep);
+            long step = Math.max(SkyProfitMod.REFRESH, s.curveStep);
             // one point per second; when the graph gets long, halve its resolution so the whole session stays visible
             if (s.lastSample < 0 || s.activeMs - s.lastSample >= step) {
                 s.lastSample = s.activeMs;
@@ -122,27 +122,43 @@ public class Watcher {
     }
 
     // ---------------------------------------------------------------- activity
+    /**
+     * Every activity collects points from what you actually do (blocks you break, loot you get, fishing, slayer quest)
+     * and a few from your tool and location. Points fade over ~30 seconds; the leader becomes the active tracker.
+     */
+    private final java.util.EnumMap<Activity, Double> score = new java.util.EnumMap<>(Activity.class);
+
+    public void evidence(Activity a, double points) {
+        if (a != null) score.merge(a, points, Double::sum);
+    }
+
+    public Map<Activity, Double> scores() { return score; }
+
     private void detect(Minecraft mc, long now) {
         if (!c().lockedActivity.isEmpty()) {
             try { activity = Activity.valueOf(c().lockedActivity); return; } catch (RuntimeException ignored) { }
         }
-        Activity guess = null;
-        if (slayerQuest) guess = Activity.SLAYER;
-        else if (now - lastFishing < 30_000) guess = Activity.FISHING;
-        else {
-            ItemStack held = mc.player.getMainHandItem();
-            guess = Activity.fromTool(Market.id(held));
-            if (guess == null) guess = Activity.fromLocation(location);
-        }
-        if (guess == null) return; // keep the current one instead of jumping to "Other"
-        if (guess != candidate) {
-            candidate = guess;
-            candidateSince = now;
-        }
-        // switch after a few seconds of the same guess, so swapping tools briefly does not split sessions
-        if (candidate != activity && (now - candidateSince > 5000 || SkyProfitMod.current(activity).empty())) {
-            activity = candidate;
-        }
+        score.replaceAll((k, v) -> v * 0.95);
+        if (slayerQuest) evidence(Activity.SLAYER, 6);
+        if (now - lastFishing < 15_000) evidence(Activity.FISHING, 5);
+        evidence(Activity.fromTool(Market.id(mc.player.getMainHandItem())), 1.5);
+        evidence(Activity.fromLocation(location), 0.5);
+
+        Activity best = null;
+        double bestScore = 0;
+        for (var e : score.entrySet()) if (e.getValue() > bestScore) { best = e.getKey(); bestScore = e.getValue(); }
+        if (best == null || best == activity || bestScore < 3) return;
+        double cur = score.getOrDefault(activity, 0.0);
+        // switch when clearly ahead (or right away if the current tracker has nothing yet)
+        if (bestScore > cur * 1.5 + 2 || SkyProfitMod.current(activity).empty()) activity = best;
+    }
+
+    /** Which activity a looted item hints at. */
+    private static Activity itemHint(String id) {
+        if (id.contains("LOG") || id.contains("WOOD") || id.contains("SAPLING") || id.contains("FIG") || id.contains("MANGROVE")) return Activity.FORAGING;
+        if (id.matches(".*(WHEAT|CARROT|POTATO|MELON|PUMPKIN|CACTUS|SUGAR_CANE|COCOA|NETHER_STALK|NETHER_WART|MUSHROOM|SEEDS|SUNFLOWER|MOONFLOWER|WILD_ROSE|COMPOST|PEST|BEETROOT).*")) return Activity.FARMING;
+        if (id.matches(".*(MITHRIL|GEMSTONE|ROUGH_|FLAWED_|FINE_|COBBLESTONE|COAL|IRON_INGOT|GOLD_INGOT|DIAMOND|REDSTONE|LAPIS|EMERALD|QUARTZ|GLACITE|TUNGSTEN|UMBER|HARD_STONE|TITANIUM|OBSIDIAN|SULPHUR|STARFALL|POWDER).*")) return Activity.MINING;
+        return null;
     }
 
     private void movement(Minecraft mc, long now) {
@@ -336,11 +352,16 @@ public class Watcher {
         if (!countsNow()) return;
         String path = BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath();
         if (path.endsWith("_log") || path.endsWith("_wood") || path.endsWith("_stem") || path.endsWith("_hyphae")) {
+            evidence(Activity.FORAGING, 3);
             stat(Activity.FORAGING, "Logs", 1);
-        } else if (CROPS.contains(path)) {
+        } else if (CROPS.contains(path) && activity != Activity.FORAGING) {
+            evidence(Activity.FARMING, 3);
             stat(Activity.FARMING, "Crops", 1);
-        } else if (activity == Activity.MINING) {
-            stat(Activity.MINING, "Blocks", 1);
+        } else if (path.contains("ore") || path.contains("stone") || path.contains("glass") || path.contains("prismarine")
+                || path.contains("wool") || path.contains("ice") || path.contains("clay") || path.contains("terracotta")
+                || path.contains("obsidian") || path.contains("deepslate") || path.contains("netherrack")) {
+            evidence(Activity.MINING, 2);
+            if (activity == Activity.MINING) stat(Activity.MINING, "Blocks", 1);
         }
     }
 
@@ -372,6 +393,7 @@ public class Watcher {
 
     private void gain(String id, long n) {
         if (n <= 0) return;
+        evidence(itemHint(id), 2);
         Session s = s();
         if (s.empty()) start(s);
         s.add(id, n);

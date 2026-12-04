@@ -39,6 +39,8 @@ public class Watcher {
 
     private Config c() { return SkyProfitMod.config; }
 
+    private long step() { return Math.max(1000, s().curveStep); }
+
     private Session s() { return c().session; }
 
     public void tick(Minecraft mc) {
@@ -76,10 +78,16 @@ public class Watcher {
 
         if (status == Status.RUNNING) {
             s().activeMs += dt;
-            if (s().activeMs - lastSample >= 60_000 || s().curve.isEmpty()) {
-                lastSample = s().activeMs - s().activeMs % 60_000;
+            // one point per second; when the graph gets long, halve its resolution so the whole session stays visible
+            if (s().activeMs - lastSample >= step() || s().curve.isEmpty()) {
+                lastSample = s().activeMs;
                 s().curve.add(SkyProfitMod.profit(s()));
-                if (s().curve.size() > 600) s().curve.remove(0);
+                if (s().curve.size() > 600) {
+                    List<Double> half = new ArrayList<>();
+                    for (int i = 1; i < s().curve.size(); i += 2) half.add(s().curve.get(i));
+                    s().curve = half;
+                    s().curveStep = step() * 2;
+                }
             }
         }
         ignore.values().removeIf(v -> now > v[1]);
@@ -163,9 +171,13 @@ public class Watcher {
         if (!c().trackSacks || !Parse.sackMessage(text) || !countsNow()) return;
         List<Component> parts = new ArrayList<>();
         collect(message, parts);
+        // Hypixel puts the same hover list on several parts of the message: read each list once
+        java.util.Set<String> seen = new java.util.HashSet<>();
         for (Component part : parts) {
             if (part.getStyle().getHoverEvent() instanceof HoverEvent.ShowText show) {
-                for (Parse.Gain g : Parse.sackHover(show.value().getString())) gain(Market.idOfName(g.name()), g.count());
+                String hover = show.value().getString();
+                if (!seen.add(hover)) continue;
+                for (Parse.Gain g : Parse.sackHover(hover)) gain(Market.idOfName(g.name()), g.count());
             }
         }
     }

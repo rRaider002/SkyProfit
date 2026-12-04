@@ -12,7 +12,8 @@ public class Session {
     public long activeMs;          // time that counts for coins/hour
     public Map<String, Long> items = new HashMap<>();
     public double coins;           // purse gains
-    public List<Double> curve = new ArrayList<>(); // profit sampled every minute of active time
+    public List<Double> curve = new ArrayList<>(); // profit over active time
+    public long curveStep = 1000;                   // ms of active time between two points
 
     // filled when the session is archived
     public double finalProfit;

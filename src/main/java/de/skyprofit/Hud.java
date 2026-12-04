@@ -69,7 +69,7 @@ public final class Hud {
         g.text(font, ph, 0, 0, Ui.AQUA, true);
         pose.popMatrix();
         g.text(font, "coins / hour", WIDTH - 6 - font.width("coins / hour"), 32, Ui.DIM, false);
-        Ui.bar(g, 7, 43, WIDTH - 13, 2, (s.activeMs % 60_000) / 60_000.0, 0xFF2A8AC0, Ui.AQUA);
+        Ui.bar(g, 7, 43, WIDTH - 13, 2, (s.activeMs % 1000) / 1000.0, 0xFF2A8AC0, Ui.AQUA);
 
         int y = 50;
         if (c.hudGraph) {

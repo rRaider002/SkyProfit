@@ -5,7 +5,21 @@ plugins {
 version = project.mod_version
 group = 'de.skyprofit'
 
+repositories {
+    // DevAuth: log into your Minecraft account in the IntelliJ test client (needed for Hypixel)
+    maven { url = "https://pkgs.dev.azure.com/djtheredstoner/DevAuth/_packaging/public/maven/v1" }
+}
+
+loom {
+    runs {
+        client {
+            vmArg "-Ddevauth.enabled=true"
+        }
+    }
+}
+
 dependencies {
+    runtimeOnly "me.djtheredstoner:DevAuth-fabric:1.2.1"
     minecraft "com.mojang:minecraft:${project.minecraft_version}"
     implementation "net.fabricmc:fabric-loader:${project.loader_version}"
     implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"

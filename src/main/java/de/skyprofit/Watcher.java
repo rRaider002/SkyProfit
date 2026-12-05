@@ -129,7 +129,9 @@ public class Watcher {
     private final java.util.EnumMap<Activity, Double> score = new java.util.EnumMap<>(Activity.class);
 
     public void evidence(Activity a, double points) {
-        if (a != null) score.merge(a, points, Double::sum);
+        if (a == null) return;
+        if (a == Activity.FARMING && !Activity.inGarden(location)) return; // farming only counts on the Garden
+        score.merge(a, points, Double::sum);
     }
 
     public Map<Activity, Double> scores() { return score; }
@@ -141,6 +143,10 @@ public class Watcher {
             try { activity = Activity.valueOf(c().lockedActivity); return; } catch (RuntimeException ignored) { }
         }
         score.replaceAll((k, v) -> v * 0.95);
+        if (!Activity.inGarden(location)) {
+            score.remove(Activity.FARMING);
+            if (activity == Activity.FARMING) activity = Activity.OTHER; // left the Garden
+        }
         if (slayerQuest) evidence(Activity.SLAYER, 6);
         if (now - lastFishing < 15_000) evidence(Activity.FISHING, 5);
         lastTool = Market.id(mc.player.getMainHandItem());
@@ -358,7 +364,7 @@ public class Watcher {
         if (path.endsWith("_log") || path.endsWith("_wood") || path.endsWith("_stem") || path.endsWith("_hyphae")) {
             evidence(Activity.FORAGING, 3);
             stat(Activity.FORAGING, "Logs", 1);
-        } else if (CROPS.contains(path) && activity != Activity.FORAGING) {
+        } else if (CROPS.contains(path) && Activity.inGarden(location)) {
             evidence(Activity.FARMING, 3);
             stat(Activity.FARMING, "Crops", 1);
         } else if (path.contains("ore") || path.contains("stone") || path.contains("glass") || path.contains("prismarine")

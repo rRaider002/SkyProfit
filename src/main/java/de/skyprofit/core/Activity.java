@@ -25,8 +25,15 @@ public enum Activity {
             "deep caverns", "royal mines", "lava springs", "cliffside veins", "rampart", "upper mines", "divan", "goblin",
             "jungle temple", "mithril", "precursor", "magma fields", "fairy grotto", "forge", "great ice wall", "far reserve",
             "gunpowder mines", "obsidian sanctuary", "diamond reserve", "slimehill", "pigmen", "lapis quarry", "mist");
-    private static final List<String> FARMING_PLACES = List.of("garden", "plot", "barn", "farming", "mushroom desert",
-            "desert settlement", "oasis", "trapper", "glowing mushroom", "overgrown");
+    private static final List<String> FARMING_PLACES = List.of("garden", "plot", "barn");
+
+    /** Farming is only tracked on your Garden. */
+    public static boolean inGarden(String loc) {
+        if (loc == null) return false;
+        String l = loc.toLowerCase(Locale.ROOT);
+        for (String p : FARMING_PLACES) if (l.contains(p)) return true;
+        return false;
+    }
     private static final List<String> FORAGING_PLACES = List.of("park", "birch", "spruce", "dark thicket", "savanna",
             "jungle island", "howling cave", "galatea", "moonglade", "tangleburg", "wetlands", "drowned", "fusion house",
             "murkwater", "evergreen", "stride", "dive-ember", "reefguard", "kelpwoven", "side-coast");

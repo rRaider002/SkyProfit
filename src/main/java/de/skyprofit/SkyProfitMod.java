@@ -81,6 +81,19 @@ public class SkyProfitMod implements ClientModInitializer {
                             feedback("Debug " + (debug ? "§aon§f: fishing chat goes to latest.log, counted catches show here" : "§coff"));
                             return 1;
                         }))
+                        .then(ClientCommands.literal("detect").executes(c -> {
+                            Watcher w = watcher;
+                            feedback("Active: §e" + w.activity.label + (config.lockedActivity.isEmpty() ? " §7(auto)" : " §7(locked)"));
+                            StringBuilder sb = new StringBuilder();
+                            w.scores().entrySet().stream().sorted(Map.Entry.<Activity, Double>comparingByValue().reversed())
+                                    .forEach(e -> sb.append("§f").append(e.getKey().label).append(" §a")
+                                            .append(String.format(java.util.Locale.US, "%.1f", e.getValue())).append("  "));
+                            feedback("Points: " + sb);
+                            feedback("Tool: §7" + w.lastTool + " §f-> §e" + (Activity.fromTool(w.lastTool) == null ? "nothing" : Activity.fromTool(w.lastTool).label));
+                            feedback("Location: §7" + w.location + " §f-> §e" + (Activity.fromLocation(w.location) == null ? "nothing" : Activity.fromLocation(w.location).label));
+                            feedback("Last block: §7" + w.lastBlock + "  §fLast loot hint: §7" + w.lastHint);
+                            return 1;
+                        }))
                         .then(ClientCommands.literal("sidebar").executes(c -> {
                             for (String l : Watcher.sidebar(Minecraft.getInstance())) c.getSource().sendFeedback(Component.literal("§7| §f" + l));
                             return 1;

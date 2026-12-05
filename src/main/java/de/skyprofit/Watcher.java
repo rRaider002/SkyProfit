@@ -93,7 +93,7 @@ public class Watcher {
             scoreboard(mc);
             detect(mc, now);
         }
-        if (levelTicks % 10 == 0 && c().trackInventory) inventory(mc);
+        if (levelTicks % 2 == 0 && c().trackInventory) inventory(mc);
 
         Session s = s();
         if (paused) status = Status.PAUSED;
@@ -134,6 +134,8 @@ public class Watcher {
 
     public Map<Activity, Double> scores() { return score; }
 
+    public String lastTool, lastBlock = "", lastHint = "";
+
     private void detect(Minecraft mc, long now) {
         if (!c().lockedActivity.isEmpty()) {
             try { activity = Activity.valueOf(c().lockedActivity); return; } catch (RuntimeException ignored) { }
@@ -141,7 +143,8 @@ public class Watcher {
         score.replaceAll((k, v) -> v * 0.95);
         if (slayerQuest) evidence(Activity.SLAYER, 6);
         if (now - lastFishing < 15_000) evidence(Activity.FISHING, 5);
-        evidence(Activity.fromTool(Market.id(mc.player.getMainHandItem())), 1.5);
+        lastTool = Market.id(mc.player.getMainHandItem());
+        evidence(Activity.fromTool(lastTool), 2.5);
         evidence(Activity.fromLocation(location), 0.5);
 
         Activity best = null;
@@ -351,6 +354,7 @@ public class Watcher {
     public void broke(BlockState state) {
         if (!countsNow()) return;
         String path = BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath();
+        lastBlock = path;
         if (path.endsWith("_log") || path.endsWith("_wood") || path.endsWith("_stem") || path.endsWith("_hyphae")) {
             evidence(Activity.FORAGING, 3);
             stat(Activity.FORAGING, "Logs", 1);
@@ -393,7 +397,9 @@ public class Watcher {
 
     private void gain(String id, long n) {
         if (n <= 0) return;
-        evidence(itemHint(id), 2);
+        Activity hint = itemHint(id);
+        if (hint != null) lastHint = id + " -> " + hint.label;
+        evidence(hint, 2);
         Session s = s();
         if (s.empty()) start(s);
         s.add(id, n);
